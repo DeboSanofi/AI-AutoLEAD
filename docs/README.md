@@ -1,6 +1,6 @@
 # AI AutoLEAD – ChemDiary integration: documents
 
-Scope: a REST API that lets a client (first the lab orchestration software GBG) create, fill and close experiments in ChemDiary. All documents are drafts (24 to 30 Nov 2026). Hosting and authentication follow the project middleware page: Python FastAPI container on SCALe, simple API key.
+Scope: a REST API that lets a client (first the lab orchestration software GBG) create, fill and close experiments in ChemDiary. All documents are drafts (24 Nov to 1 Dec 2026). Hosting and authentication follow the project middleware page: Python FastAPI container on SCALe, simple API key.
 
 | Document | Purpose |
 | --- | --- |

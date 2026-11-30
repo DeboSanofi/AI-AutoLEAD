@@ -1,6 +1,6 @@
 # AI AutoLEAD – ChemDiary Field Mapping Matrix (Draft)
 
-Draft of 30 Nov 2026.
+Draft of 30 Nov 2026, spike references updated 1 Dec 2026.
 
 This matrix maps every worksheet field the REST API accepts to the ChemDiary template field it fills. It is the single source for the API's field names, types and mandatory flags, and the API's mapping layer is built from it. Names and types are proposals; mandatory flags and allowed values stay "?" until the ChemDiary data model is available.
 
@@ -18,12 +18,12 @@ This matrix maps every worksheet field the REST API accepts to the ChemDiary tem
 
 | API field | Used in | Type | Notes |
 | --- | --- | --- | --- |
-| externalRef | Create request | string | The client's own unique reference. Makes create idempotent and lets the client find its experiment. Stored in the ChemDiary experiment if possible (spike 10). |
+| externalRef | Create request | string | The client's own unique reference. Makes create idempotent and lets the client find its experiment. Stored in the ChemDiary experiment if possible (spike 12). Optional when the client fills an experiment a person created in ChemDiary. |
 | template | Create request | string | Template key, for example "AutoLEAD". |
 | experimentId | Create response, URL path | string | ChemDiary's unique identifier of the experiment, returned on create. |
 | status | Responses | enum | created, partial, filled or closed. Derived from the worksheets (see the Technical Overview). |
 | worksheets | Create and PATCH body | object | One entry per worksheet key from section 3. |
-| closing details | Close request | ? | None expected. Confirm what ChemDiary needs to close an experiment (spike 8). |
+| closing details | Close request | ? | None expected. Confirm what ChemDiary needs to close an experiment (spike 10). |
 
 ## 3. Worksheets
 
@@ -107,7 +107,7 @@ The starting set below comes from the AutoLEAD template. The API reads the live 
 | API field | ChemDiary field | Type | Fill | Close | Notes |
 | --- | --- | --- | --- | --- | --- |
 | analytic.productFound | "[add found/not found]" | boolean | ? | ? | Fills the variable in the fixed HPLC text |
-| analytic.chromatogram | Chromatogram attachment | file | ? | ? | Reference or upload; depends on spike 5 |
+| analytic.chromatogram | Chromatogram attachment | file | ? | ? | Reference or upload; depends on spike 7 |
 
 **samples.rows[]** (template Samples Table, 17 columns; may be auto-filled)
 
@@ -152,15 +152,17 @@ The starting set below comes from the AutoLEAD template. The API reads the live 
 
 | # | Question or input | From | Needed for | Spike |
 | --- | --- | --- | --- | --- |
-| 1 | Data model: field IDs, mandatory flags, dropdown values, validation rules | Business, ChemDiary vendor | Fill and Close columns | 9 |
-| 2 | Which fields does ChemDiary calculate from the structure? | ChemDiary vendor | Payload size | 6 |
-| 3 | Do API writes trigger the template automations (Samples and Container tables)? | ChemDiary vendor | Whether samples and containers need endpoints | 6 |
-| 4 | Does writing a worksheet replace it or merge into it? | ChemDiary vendor | PUT and PATCH semantics | 7 |
-| 5 | What does closing mean in ChemDiary, what does it need, and can it be undone? | Business, ChemDiary vendor | Close endpoint and the Close column | 8 |
-| 6 | Rich text format (HTML or plain) for Procedure and Conclusion | ChemDiary vendor | text fields | 5 |
-| 7 | How is the chromatogram attached? | ChemDiary vendor | analytic.chromatogram | 5 |
-| 8 | Can the template's worksheet options be read from ChemDiary? | ChemDiary vendor | Template options endpoint | 4 |
-| 9 | Where do CAS, MFCD and IUPAC names come from if the client does not hold them? | Business | Reactants fields | n/a |
-| 10 | Meaning and source of Corporate ID, Corporate ID status, Site, Project Code, Origin Code, Department, IDG 1 to 4 | Business | Samples and Container fields | n/a |
-| 11 | Where does work-up text go, and is the placeholder worksheet used? | Business | Worksheet list | n/a |
-| 12 | One completed experiment per worksheet with real values | Business | Test cases | n/a |
+| 1 | Data model: field IDs, mandatory flags, dropdown values, validation rules | Business, ChemDiary vendor | Fill and Close columns | 11 |
+| 2 | Which fields does ChemDiary calculate from the structure? | ChemDiary vendor | Payload size | 8 |
+| 3 | Do API writes trigger the template automations (Samples and Container tables)? | ChemDiary vendor | Whether samples and containers need endpoints | 8 |
+| 4 | Does writing a worksheet replace it or merge into it? | ChemDiary vendor | PUT and PATCH semantics | 9 |
+| 5 | What does closing mean in ChemDiary, what does it need, and can it be undone? Can an empty experiment be closed? | Business, ChemDiary vendor | Close endpoint and the Close column | 10 |
+| 6 | Rich text format (HTML or plain) for Procedure and Conclusion | ChemDiary vendor | text fields | 7 |
+| 7 | How is the chromatogram attached? | ChemDiary vendor | analytic.chromatogram | 7 |
+| 8 | Can the template's worksheet options be read from ChemDiary? | ChemDiary vendor | Template options endpoint | 5 |
+| 9 | How do we tell an unfilled worksheet from a filled one, given template default text and placeholders? | ChemDiary vendor | Experiment status and per-worksheet state | 4 |
+| 10 | Can the API fill an experiment a person created in ChemDiary and left empty, and which template version does it need? | ChemDiary vendor | Fill by identifier alone | 6 |
+| 11 | Where do CAS, MFCD and IUPAC names come from if the client does not hold them? | Business | Reactants fields | n/a |
+| 12 | Meaning and source of Corporate ID, Corporate ID status, Site, Project Code, Origin Code, Department, IDG 1 to 4 | Business | Samples and Container fields | n/a |
+| 13 | Where does work-up text go, and is the placeholder worksheet used? | Business | Worksheet list | n/a |
+| 14 | One completed experiment per worksheet with real values | Business | Test cases | n/a |

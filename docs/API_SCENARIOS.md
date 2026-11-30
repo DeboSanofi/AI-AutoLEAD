@@ -1,6 +1,6 @@
 # AI AutoLEAD – ChemDiary REST API: Scenarios (Draft)
 
-Draft of 30 Nov 2026.
+Draft of 30 Nov 2026, spike references updated 1 Dec 2026.
 
 Four scenarios show how a client uses the REST API to create, fill and close experiments in ChemDiary, and how the API reports success or failure. The scenarios describe the API and its calls to ChemDiary only; nothing here depends on how the client works. The ChemDiary calls behind each step are confirmed by the spikes in the [Technical Overview](TECHNICAL_OVERVIEW.md); field names are in the [Field Mapping Matrix](FIELD_MAPPING_MATRIX.md).
 
@@ -88,7 +88,7 @@ sequenceDiagram
 
 **Success:** The first call returns status `created`. The later PATCH returns `partial` if mandatory worksheets are still missing, or `filled` when every mandatory worksheet is written.
 
-**Failure:** An unknown `experimentId` returns 404, a closed experiment returns 409, and an invalid body returns 422 with nothing changed. Worksheets not in the PATCH are left as they are.
+**Failure:** An unknown `experimentId` returns 404, a closed experiment returns 409, and an invalid body returns 422 with nothing changed. Worksheets not in the PATCH are left as they are. The same PATCH works on an experiment a person created in ChemDiary and left empty, using only its `experimentId` (spike 6).
 
 ## 4. Scenario 3: fill a worksheet chosen from the template's options
 
@@ -153,7 +153,7 @@ sequenceDiagram
 
 **Success:** 200 with status `closed`. A repeated close returns the same answer.
 
-**Failure:** If mandatory worksheets are unfilled, the response lists exactly which ones, so the client can fill them and close again. What closing means in ChemDiary and what it requires is spike 8.
+**Failure:** If mandatory worksheets are unfilled, the response lists exactly which ones, so the client can fill them and close again. What closing means in ChemDiary and what it requires is spike 10.
 
 ## 6. How the API reports success and failure
 
@@ -184,9 +184,10 @@ Every response has the same shape: a `status`, a `code` when something went wron
 
 | # | Decision | Options | Owner |
 | --- | --- | --- | --- |
-| 1 | How an update is applied to a worksheet | Replace the whole worksheet (proposed), or merge fields (spike 7) | Tech Lead |
-| 2 | What a close does and requires | Depends on ChemDiary (spike 8) | Business, Tech Lead |
-| 3 | Where the template's worksheet options come from | Read from ChemDiary, or configured in the API (spike 4) | Tech Lead |
+| 1 | How an update is applied to a worksheet | Replace the whole worksheet (proposed), or merge fields (spike 9) | Tech Lead |
+| 2 | What a close does and requires | Depends on ChemDiary (spike 10) | Business, Tech Lead |
+| 3 | Where the template's worksheet options come from | Read from ChemDiary, or configured in the API (spike 5) | Tech Lead |
 | 4 | Behaviour on missing mandatory fields in a PATCH | Reject the whole call (proposed), or write what is valid | Tech Lead, business |
-| 5 | Where the idempotency record is kept | A store on SCALe, or the `externalRef` in the experiment (spike 10) | Tech Lead |
+| 5 | Where the idempotency record is kept | A store on SCALe, or the `externalRef` in the experiment (spike 12) | Tech Lead |
 | 6 | Whether edits are allowed after close | Refuse with 409 (proposed), or allow | Business |
+| 7 | Whether the API may fill experiments a person created in ChemDiary | Yes, by identifier (proposed, spike 6), or only experiments it created | Business, Tech Lead |
