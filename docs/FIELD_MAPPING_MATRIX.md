@@ -1,90 +1,166 @@
 # AI AutoLEAD – ChemDiary Field Mapping Matrix (Draft)
 
-Draft of 24 Nov 2026.
+Draft of 30 Nov 2026.
 
-This matrix links every field GBG can send to the ChemDiary template field it fills, so the Tech Lead can size the API and the business can confirm what is mandatory. The block and column names come from snapshots of the AutoLEAD template; mandatory flags, allowed values and GBG sources are still to be completed.
+This matrix maps every worksheet field the REST API accepts to the ChemDiary template field it fills. It is the single source for the API's field names, types and mandatory flags, and the API's mapping layer is built from it. Names and types are proposals; mandatory flags and allowed values stay "?" until the ChemDiary data model is available.
 
-## 1. Purpose and how to complete it
+## 1. Conventions
 
-- **Source of truth:** ChemDiary data model and template (for field names, mandatory flags, dropdown values); GBG project data structure (for what GBG already holds).
-- **Status values:** To do, Draft, Confirmed by business, Confirmed by Biosero.
-- **Rule:** A field with no GBG source goes on the gap list in section 4. It is never silently dropped.
-- **Scope:** ChemDiary integration only.
+- **API field names** are camelCase and independent of ChemDiary's column labels, so relabelling a template column does not change the API.
+- **"?"** means to confirm from the ChemDiary data model.
+- **Type** is a proposal: string, number, boolean, quantity (`{ "value": 0, "unit": "<unit>" }`), enum, text (rich text) or file.
+- **Fill** is whether the field is mandatory when its worksheet is sent. **Close** is whether it must be filled before the experiment can be closed.
+- **Calculated?** means ChemDiary may derive the value from the structure. If confirmed, the API will not accept that field.
+- Every row starts at status To do.
+- Scope is ChemDiary only. The consumer of the API is any client; this matrix does not depend on how the client works.
 
-## 2. Template blocks
+## 2. Experiment-level fields
 
-The AutoLEAD template has eight blocks under "Synthetic Chemistry & Samples". The business confirmed that GBG fills these sections; how they map to API endpoints is still to be agreed.
-
-| # | Block | Type and content | Phase 1 endpoint? |
+| API field | Used in | Type | Notes |
 | --- | --- | --- | --- |
-| 1 | Reaction Scheme | Structure sketcher plus a Reactants table (24 columns) and a Products table (17 columns) | Yes |
-| 2 | Procedure | Rich-text worksheet, empty in the template | Yes |
-| 3 | Placeholder worksheet procedure | Rich-text worksheet, empty in the template | Yes, to confirm |
-| 4 | Analytic | Text with the HPLC method, a note that the chromatogram is attached, and a variable "[add found/not found]" | Yes |
-| 5 | Samples Table | Table, 17 columns | Yes |
-| 6 | Container table | Table, 12 columns | Yes |
-| 7 | Refresh analytical results | Information block with a button; analytical requests are created by adding tasks to samples | No, project Phase 2 |
-| 8 | Conclusion | Rich-text worksheet, empty in the template | Yes, to confirm |
+| externalRef | Create request | string | The client's own unique reference. Makes create idempotent and lets the client find its experiment. Stored in the ChemDiary experiment if possible (spike 10). |
+| template | Create request | string | Template key, for example "AutoLEAD". |
+| experimentId | Create response, URL path | string | ChemDiary's unique identifier of the experiment, returned on create. |
+| status | Responses | enum | created, partial, filled or closed. Derived from the worksheets (see the Technical Overview). |
+| worksheets | Create and PATCH body | object | One entry per worksheet key from section 3. |
+| closing details | Close request | ? | None expected. Confirm what ChemDiary needs to close an experiment (spike 8). |
 
-There is no separate work-up worksheet in this template. Confirm where work-up text goes (Procedure, or the placeholder worksheet). The Analytic block says the chromatogram is attached, so the API may need to upload a file.
+## 3. Worksheets
 
-## 3. Mapping matrix
+The starting set below comes from the AutoLEAD template. The API reads the live list of worksheet options from the template (`GET /v1/templates/{templateKey}`), so a worksheet added to the template can be offered without a new release, provided a mapping exists for it.
 
-Column names are as shown in the template. Every row starts at status To do. "Calculated?" means the value may be derived by ChemDiary from the structure, so GBG would not send it; confirm for each.
-
-| Block | ChemDiary field | Mandatory? | GBG source | Notes |
+| # | Worksheet key | Template block | Type | Notes |
 | --- | --- | --- | --- | --- |
-| Reactants | Rxn ID | To confirm | To confirm | Key shared with Products and Samples |
-| Reactants | Reactant | To confirm | To confirm | |
-| Reactants | Role | To confirm | To confirm | Likely a dropdown |
-| Reactants | Limit? | To confirm | To confirm | |
-| Reactants | Barcode | To confirm | To confirm | |
-| Reactants | Location | To confirm | To confirm | |
-| Reactants | Reference | To confirm | To confirm | |
-| Reactants | Material ID | To confirm | GBG knows the building block ID | |
-| Reactants | MF, FM, EM, MW | To confirm | To confirm | Calculated? |
-| Reactants | Eq | To confirm | To confirm | |
-| Reactants | Sample Mass, Moles, Molarity, Vol, d | To confirm | To confirm | Amounts used in the run |
-| Reactants | CAS Number, MFCD, IUPAC Name | To confirm | Maybe another source | Building block properties may not be in GBG |
-| Reactants | Structural Comment, % Wt, Comment | To confirm | To confirm | |
-| Products | Rxn ID | To confirm | To confirm | |
-| Products | Product ID, Product | To confirm | To confirm | |
-| Products | MF, FM, EM | To confirm | To confirm | Calculated? |
-| Products | Actual Mass, Actual Mol | To confirm | To confirm | |
-| Products | Theo Mass, Theo Mol, Yield | To confirm | To confirm | Calculated? |
-| Products | Purity | To confirm | Analytics result | Returned to GBG in project Phase 2 |
-| Products | Structural Comment, IUPAC Name, CAS | To confirm | To confirm | |
-| Products | Biomolecule 1 ID, Biomolecule 2 ID | To confirm | To confirm | |
-| Procedure | Procedure text | To confirm | To confirm | Free rich text; or fixed template text with variables? |
-| Placeholder worksheet procedure | Worksheet text | To confirm | To confirm | Is it needed? |
-| Analytic | Analysis text (HPLC method) | To confirm | To confirm | Fixed text in the template |
-| Analytic | "[add found/not found]" | To confirm | To confirm | Variable to fill |
-| Analytic | Chromatogram attachment | To confirm | To confirm | File upload via API? |
-| Samples Table | ID, Rxn ID | To confirm | To confirm | Auto-populated from structures? |
-| Samples Table | Chemical Name, Structural comment | To confirm | To confirm | |
-| Samples Table | Corporate ID, Corporate ID status | To confirm | To confirm | Linked to compound registration |
-| Samples Table | Amount, Purity, Batch Comment | To confirm | To confirm | |
-| Samples Table | MF, FM, Status, Material ID | To confirm | To confirm | |
-| Samples Table | Site, Project Code, Origin Code, Department | To confirm | To confirm | Possibly constants per lab or project |
-| Container table | Sample ID (link) | To confirm | To confirm | Links to Samples Table |
-| Container table | Container Type, Container Barcode, Container ID | To confirm | To confirm | |
-| Container table | Concentration, Amount, Solvent/Buffer | To confirm | To confirm | |
-| Container table | Project Code, IDG 1, IDG2, IDG3, IDG4 | To confirm | To confirm | Meaning of IDG fields to confirm |
-| Conclusion | Conclusion text | To confirm | To confirm | May stay human-entered |
+| 1 | reactionScheme | Reaction Scheme | Reactants and Products tables | Structure sketcher plus two tables |
+| 2 | procedure | Procedure | Rich text | Empty in the template |
+| 3 | placeholderProcedure | Placeholder worksheet procedure | Rich text | Confirm whether it is used |
+| 4 | analytic | Analytic | Text with a variable, plus a file | "[add found/not found]" and the chromatogram |
+| 5 | samples | Samples Table | Table | May be filled automatically from the structure |
+| 6 | containers | Container table | Table | May be filled automatically |
+| 7 | conclusion | Conclusion | Rich text | |
 
-Split rows with grouped fields into one row per field once the data model is available.
+"Refresh analytical results" is an information block with a button, not a worksheet the API fills. It belongs to project Phase 2.
 
-## 4. Open questions and inputs needed
+## 4. Field mapping per worksheet
 
-| # | Question or input | From | Needed for |
-| --- | --- | --- | --- |
-| 1 | Data model: field names or IDs, mandatory flags, dropdown values, validation rules | Business, ChemDiary vendor | Completing section 3 |
-| 2 | GBG project data structure: which fields it holds | Biosero, Jan H. | GBG source column |
-| 3 | Which fields are calculated by ChemDiary from the structure (MF, FM, EM, MW, Theo Mass, Theo Mol, Yield)? | ChemDiary vendor | Payload size |
-| 4 | Where does work-up text go, and is the placeholder worksheet used? | Jan H. | Endpoint list |
-| 5 | Do API writes trigger the template automations (e.g. structure fills Samples Table and Container table)? | ChemDiary vendor | Design |
-| 6 | Where do missing building block properties (CAS, MFCD, IUPAC Name) come from? | Jan H., users | Gap list |
-| 7 | Source and meaning of Corporate ID, Corporate ID status, Site, Project Code, Origin Code, Department, IDG 1 to 4 | Jan H., users | Samples and Container fields |
-| 8 | Can the API attach the chromatogram file to the Analytic block? | ChemDiary vendor | Analytic endpoint |
-| 9 | Is Procedure free text, or fixed text with variables to fill? | Second Jan | Procedure endpoint |
-| 10 | One completed experiment per block with real values | Second Jan | Test cases |
+**reactionScheme.reactants[]** (template Reactants table, 24 columns)
+
+| API field | ChemDiary field | Type | Fill | Close | Notes |
+| --- | --- | --- | --- | --- | --- |
+| rxnId | Rxn ID | string | ? | ? | Key shared with products and samples |
+| reactant | Reactant | string | ? | ? | |
+| role | Role | enum | ? | ? | Dropdown values to confirm |
+| limiting | Limit? | boolean | ? | ? | |
+| barcode | Barcode | string | ? | ? | |
+| location | Location | string | ? | ? | |
+| reference | Reference | string | ? | ? | |
+| materialId | Material ID | string | ? | ? | Building block identifier |
+| molecularFormula | MF | string | ? | ? | Calculated? |
+| formulaMass | FM | number | ? | ? | Calculated? |
+| exactMass | EM | number | ? | ? | Calculated? |
+| molecularWeight | MW | number | ? | ? | Calculated? |
+| equivalents | Eq | number | ? | ? | |
+| sampleMass | Sample Mass | quantity | ? | ? | |
+| moles | Moles | quantity | ? | ? | |
+| molarity | Molarity | quantity | ? | ? | |
+| volume | Vol | quantity | ? | ? | |
+| density | d | number | ? | ? | |
+| casNumber | CAS Number | string | ? | ? | May need another source |
+| mfcd | MFCD | string | ? | ? | May need another source |
+| structuralComment | Structural Comment | string | ? | ? | |
+| iupacName | IUPAC Name | string | ? | ? | May need another source |
+| weightPercent | % Wt | number | ? | ? | |
+| comment | Comment | string | ? | ? | |
+
+**reactionScheme.products[]** (template Products table, 17 columns)
+
+| API field | ChemDiary field | Type | Fill | Close | Notes |
+| --- | --- | --- | --- | --- | --- |
+| rxnId | Rxn ID | string | ? | ? | |
+| productId | Product ID | string | ? | ? | |
+| product | Product | string | ? | ? | |
+| molecularFormula | MF | string | ? | ? | Calculated? |
+| formulaMass | FM | number | ? | ? | Calculated? |
+| exactMass | EM | number | ? | ? | Calculated? |
+| actualMass | Actual Mass | quantity | ? | ? | |
+| purity | Purity | number (percent) | ? | ? | Analytics result; project Phase 2 |
+| yield | Yield | number (percent) | ? | ? | Calculated? |
+| structuralComment | Structural Comment | string | ? | ? | |
+| theoreticalMass | Theo Mass | quantity | ? | ? | Calculated? |
+| theoreticalMoles | Theo Mol | quantity | ? | ? | Calculated? |
+| actualMoles | Actual Mol | quantity | ? | ? | |
+| iupacName | IUPAC Name | string | ? | ? | |
+| casNumber | CAS | string | ? | ? | |
+| biomolecule1Id | Biomolecule 1 ID | string | ? | ? | |
+| biomolecule2Id | Biomolecule 2 ID | string | ? | ? | |
+
+**procedure, placeholderProcedure, conclusion**
+
+| API field | ChemDiary field | Type | Fill | Close | Notes |
+| --- | --- | --- | --- | --- | --- |
+| procedure.content | Procedure text | text | ? | ? | Rich text or plain? Free text, or fixed text with variables? |
+| placeholderProcedure.content | Worksheet text | text | ? | ? | Confirm it is needed |
+| conclusion.content | Conclusion text | text | ? | ? | |
+
+**analytic**
+
+| API field | ChemDiary field | Type | Fill | Close | Notes |
+| --- | --- | --- | --- | --- | --- |
+| analytic.productFound | "[add found/not found]" | boolean | ? | ? | Fills the variable in the fixed HPLC text |
+| analytic.chromatogram | Chromatogram attachment | file | ? | ? | Reference or upload; depends on spike 5 |
+
+**samples.rows[]** (template Samples Table, 17 columns; may be auto-filled)
+
+| API field | ChemDiary field | Type | Fill | Close | Notes |
+| --- | --- | --- | --- | --- | --- |
+| id | ID | string | ? | ? | |
+| rxnId | Rxn ID | string | ? | ? | |
+| chemicalName | Chemical Name | string | ? | ? | |
+| structuralComment | Structural comment | string | ? | ? | |
+| corporateId | Corporate ID | string | ? | ? | Linked to compound registration |
+| corporateIdStatus | Corporate ID status | enum | ? | ? | |
+| amount | Amount | quantity | ? | ? | |
+| purity | Purity | number (percent) | ? | ? | |
+| batchComment | Batch Comment | string | ? | ? | |
+| molecularFormula | MF | string | ? | ? | Calculated? |
+| formulaMass | FM | number | ? | ? | Calculated? |
+| status | Status | enum | ? | ? | |
+| materialId | Material ID | string | ? | ? | |
+| site | Site | string | ? | ? | Possibly constant per lab |
+| projectCode | Project Code | string | ? | ? | Possibly constant per project |
+| originCode | Origin Code | string | ? | ? | |
+| department | Department | string | ? | ? | |
+
+**containers.rows[]** (template Container table, 12 columns; may be auto-filled)
+
+| API field | ChemDiary field | Type | Fill | Close | Notes |
+| --- | --- | --- | --- | --- | --- |
+| sampleId | Sample ID (link) | string | ? | ? | Links to the Samples Table |
+| containerType | Container Type | enum | ? | ? | |
+| containerBarcode | Container Barcode | string | ? | ? | |
+| concentration | Concentration | quantity | ? | ? | |
+| amount | Amount | quantity | ? | ? | |
+| solventBuffer | Solvent/Buffer | string | ? | ? | |
+| projectCode | Project Code | string | ? | ? | |
+| idg1 | IDG 1 | string | ? | ? | Meaning to confirm |
+| idg2 | IDG2 | string | ? | ? | Meaning to confirm |
+| idg3 | IDG3 | string | ? | ? | Meaning to confirm |
+| idg4 | IDG4 | string | ? | ? | Meaning to confirm |
+| containerId | Container ID | string | ? | ? | |
+
+## 5. Open questions and inputs needed
+
+| # | Question or input | From | Needed for | Spike |
+| --- | --- | --- | --- | --- |
+| 1 | Data model: field IDs, mandatory flags, dropdown values, validation rules | Business, ChemDiary vendor | Fill and Close columns | 9 |
+| 2 | Which fields does ChemDiary calculate from the structure? | ChemDiary vendor | Payload size | 6 |
+| 3 | Do API writes trigger the template automations (Samples and Container tables)? | ChemDiary vendor | Whether samples and containers need endpoints | 6 |
+| 4 | Does writing a worksheet replace it or merge into it? | ChemDiary vendor | PUT and PATCH semantics | 7 |
+| 5 | What does closing mean in ChemDiary, what does it need, and can it be undone? | Business, ChemDiary vendor | Close endpoint and the Close column | 8 |
+| 6 | Rich text format (HTML or plain) for Procedure and Conclusion | ChemDiary vendor | text fields | 5 |
+| 7 | How is the chromatogram attached? | ChemDiary vendor | analytic.chromatogram | 5 |
+| 8 | Can the template's worksheet options be read from ChemDiary? | ChemDiary vendor | Template options endpoint | 4 |
+| 9 | Where do CAS, MFCD and IUPAC names come from if the client does not hold them? | Business | Reactants fields | n/a |
+| 10 | Meaning and source of Corporate ID, Corporate ID status, Site, Project Code, Origin Code, Department, IDG 1 to 4 | Business | Samples and Container fields | n/a |
+| 11 | Where does work-up text go, and is the placeholder worksheet used? | Business | Worksheet list | n/a |
+| 12 | One completed experiment per worksheet with real values | Business | Test cases | n/a |

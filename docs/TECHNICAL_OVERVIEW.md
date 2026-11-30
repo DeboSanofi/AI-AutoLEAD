@@ -1,280 +1,275 @@
 # AI AutoLEAD – ChemDiary REST API: Technical Overview (Draft)
 
-Draft of 26 Nov 2026.
+Draft of 30 Nov 2026.
 
-This overview describes a simple REST API that GBG calls to create a ChemDiary experiment from the AutoLEAD template and fill its blocks, so the technical team can review the structure before the spikes. Field names come from the [Field Mapping Matrix](FIELD_MAPPING_MATRIX.md) and are not yet confirmed against the ChemDiary data model; mandatory flags and allowed values are open.
+This overview describes a simple REST API that lets any client create an experiment in ChemDiary from the AutoLEAD template, fill its worksheets, and close it. The API does not depend on how its client works. It owns three things: a clean REST contract, a mapping from that contract to ChemDiary fields (see the [Field Mapping Matrix](FIELD_MAPPING_MATRIX.md)), and the calls to the ChemDiary API. Behaviour that depends on the ChemDiary API is marked as a spike in section 7.
 
-## 1. Purpose, scope and design principles
+## 1. Purpose, scope and principles
 
-- **Scope:** ChemDiary integration only. One caller (GBG), one target (ChemDiary).
-- **Runtime:** Python FastAPI in its own container (`autolead-chemdiary-api`), deployed on SCALe, built from the shared AutoLEAD middleware template.
-- **Simple:** A few endpoints, plain JSON over HTTPS, no workflow logic in the API. GBG decides what to send and when.
-- **Authentication:** GBG is the only consumer, so a simple API key is enough.
-- **One call per template block:** The API makes the several ChemDiary calls behind it.
-- **PUT per block:** Re-sending a block replaces it, so retries are safe.
-- **Validate first, write second:** A rejected call writes nothing.
-- **Idempotent:** Every write carries a key; a repeat returns the stored result.
-- **Per-field results:** If a write fails partway, GBG sees which fields were written and which failed.
+**The four operations (Phase 1)**
 
-## 2. Endpoint structure and headers
+1. **Create an experiment and fill all worksheets in one call.**
+2. **Create an experiment first, then fill it later** using the unique identifier (`experimentId`) returned on create.
+3. **Fill or update a worksheet** chosen from the worksheet options of the template.
+4. **Close the experiment.**
 
-Version in the path (`/v1`), bumped when the template changes.
+**Principles**
 
-| Method and path | Template block | Phase | Notes |
-| --- | --- | --- | --- |
-| POST /v1/experiments | Create from the AutoLEAD template | 1 | Returns the experiment ID |
-| PUT /v1/experiments/{id}/reaction-scheme | Reaction Scheme (Reactants and Products) | 1 | |
-| PUT /v1/experiments/{id}/procedure | Procedure | 1 | Rich text |
-| PUT /v1/experiments/{id}/placeholder-procedure | Placeholder worksheet procedure | 1, to confirm | Only if used |
-| PUT /v1/experiments/{id}/analytic | Analytic | 1 | Found/not found, chromatogram |
-| PUT /v1/experiments/{id}/samples | Samples Table | 1, to confirm | Drops out if auto-filled |
-| PUT /v1/experiments/{id}/containers | Container table | 1, to confirm | Drops out if auto-filled |
-| PUT /v1/experiments/{id}/conclusion | Conclusion | 1, to confirm | May stay human-entered |
-| GET /v1/experiments/{id} | Status and written data | 1 | For debugging |
-| GET /health | Liveness | 1 | For the container platform |
+- **Scope:** ChemDiary only. Python FastAPI in its own container (`autolead-chemdiary-api`) on SCALe, built from the shared AutoLEAD middleware template. Authentication is a simple API key.
+- **Resource-oriented and small:** one resource (experiment), one sub-resource (worksheet), one read-only resource (template).
+- **Same body everywhere:** the `worksheets` object is identical in create and in update, so a client learns one shape.
+- **Validate everything first, then write:** a rejected call writes nothing.
+- **Safe to repeat:** every write carries an Idempotency-Key, and create also carries a client `externalRef`.
+- **Clear results:** every response says what was written and what was not, in words a business user can read.
+- **Easy to extend:** a new worksheet means one model, one mapping entry and one registry line, with no new endpoint.
 
-Headers on every call:
+## 2. Endpoint structure
+
+Version in the path (`/v1`), bumped when the template changes in a way the contract cannot absorb.
+
+| Method and path | Purpose | Operation |
+| --- | --- | --- |
+| GET /v1/templates/{templateKey} | The template's worksheet options: key, name, type, mandatory | 3 |
+| POST /v1/experiments | Create from the template. With `worksheets` it fills them in the same call; without it creates an empty experiment | 1 and 2 |
+| GET /v1/experiments/{experimentId} | State: status, which worksheets are filled, link to ChemDiary | all |
+| PATCH /v1/experiments/{experimentId} | Fill or update several worksheets; only the worksheets sent change | 2 and 3 |
+| PUT /v1/experiments/{experimentId}/worksheets/{worksheetKey} | Replace one worksheet | 3 |
+| POST /v1/experiments/{experimentId}/close | Close the experiment | 4 |
+| GET /health | Liveness for the container platform | n/a |
+
+`close` is an action, not a field update, because it has preconditions and side effects in ChemDiary. It is the one deliberate departure from pure resource style.
+
+**Worksheet keys** (starting set, from the template): `reactionScheme`, `procedure`, `placeholderProcedure`, `analytic`, `samples`, `containers`, `conclusion`. Field names are in the Field Mapping Matrix.
+
+**Headers on every call**
 
 | Header | Purpose |
 | --- | --- |
-| X-API-Key | API key for GBG, stored as a SCALe secret |
-| Idempotency-Key | One per write, for example gbg-run-0001-procedure |
-| X-Correlation-Id | Same ID in every log line for the run |
+| X-API-Key | API key, stored as a SCALe secret |
+| Idempotency-Key | One per write, so a repeat returns the stored result |
+| X-Correlation-Id | Same ID in every log line for a request |
 | Content-Type: application/json | Plain JSON |
 
-## 3. Field reference per endpoint
+**Experiment status** (derived, not stored)
 
-Fields are the column names in the AutoLEAD template, as listed in the Field Mapping Matrix. "Mandatory" and types are to be confirmed from the data model. Fields marked calculated may be derived by ChemDiary from the structure, in which case GBG would not send them.
+| Status | Meaning |
+| --- | --- |
+| created | The experiment exists; no worksheet has been written |
+| partial | Some worksheets are written, but not every mandatory one |
+| filled | Every mandatory worksheet is written; it can be closed |
+| closed | Closed in ChemDiary; further writes are refused with 409 |
 
-**POST /v1/experiments**
+## 3. How the API talks to ChemDiary
 
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| gbgRunId | Yes | GBG's own run ID, used for correlation |
-| template | Yes | "AutoLEAD" |
-| labHeadRef | To confirm | Lab head reference agreed with the patent department |
+The API is four layers. Only the last one knows ChemDiary.
 
-**PUT /v1/experiments/{id}/reaction-scheme: reactants[]**
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| Rxn ID | To confirm | Key shared with products and samples |
-| Reactant, Role, Limit? | To confirm | Role is likely a dropdown |
-| Barcode, Location, Reference | To confirm | |
-| Material ID | To confirm | GBG knows the building block ID |
-| MF, FM, EM, MW | To confirm | Calculated? |
-| Eq | To confirm | |
-| Sample Mass, Moles, Molarity, Vol, d | To confirm | Amounts used in the run |
-| CAS Number, MFCD, IUPAC Name | To confirm | May need another source than GBG |
-| Structural Comment, % Wt, Comment | To confirm | |
-
-**PUT /v1/experiments/{id}/reaction-scheme: products[]**
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| Rxn ID, Product ID, Product | To confirm | |
-| MF, FM, EM | To confirm | Calculated? |
-| Actual Mass, Actual Mol | To confirm | |
-| Theo Mass, Theo Mol, Yield | To confirm | Calculated? |
-| Purity | To confirm | Analytics result; returned in project Phase 2 |
-| Structural Comment, IUPAC Name, CAS | To confirm | |
-| Biomolecule 1 ID, Biomolecule 2 ID | To confirm | |
-
-**PUT /v1/experiments/{id}/procedure** and **/placeholder-procedure**
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| content | To confirm | Rich text; or fixed template text with variables? |
-
-**PUT /v1/experiments/{id}/analytic**
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| productFound | To confirm | Fills "[add found/not found]" |
-| chromatogram | To confirm | File reference or upload; depends on spike 1 |
-
-**PUT /v1/experiments/{id}/samples: rows[]** (drops out if auto-filled)
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| ID, Rxn ID | To confirm | |
-| Chemical Name, Structural comment | To confirm | |
-| Corporate ID, Corporate ID status | To confirm | Linked to compound registration |
-| Amount, Purity, Batch Comment | To confirm | |
-| MF, FM, Status, Material ID | To confirm | |
-| Site, Project Code, Origin Code, Department | To confirm | Possibly constants per lab or project |
-
-**PUT /v1/experiments/{id}/containers: rows[]** (drops out if auto-filled)
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| Sample ID (link) | To confirm | Links to the Samples Table |
-| Container Type, Container Barcode, Container ID | To confirm | |
-| Concentration, Amount, Solvent/Buffer | To confirm | |
-| Project Code, IDG 1, IDG2, IDG3, IDG4 | To confirm | Meaning of the IDG fields to confirm |
-
-**PUT /v1/experiments/{id}/conclusion**
-
-| Field | Mandatory | Notes |
-| --- | --- | --- |
-| content | To confirm | May stay human-entered |
-
-## 4. Examples and error model
-
-Illustrative only; values are placeholders.
-
-**Create:** POST /v1/experiments
-
-```json
-{ "gbgRunId": "gbg-run-0001", "template": "AutoLEAD", "labHeadRef": "<tbc>" }
+```
+app/
+  main.py          FastAPI app, router registration, error handlers
+  api/             Routers: experiments, templates, health. No logic.
+  models/          Pydantic request and response models, one file per worksheet
+  services/        Use cases: create_experiment, fill_worksheets, close_experiment
+  worksheets/      Registry: worksheet key -> model + mapper (built from the matrix)
+  chemdiary/       ChemDiaryClient (httpx), retries, error translation
+  core/            Config from environment, API key check, idempotency, logging
+tests/             Unit, contract (OpenAPI), and a mock ChemDiary
 ```
 
-```json
-{ "experimentId": "<ChemDiary ID>", "status": "created" }
-```
+The service layer talks to ChemDiary only through six methods. Their ChemDiary calls are what the spikes find out.
 
-**Fill the reaction scheme:** PUT /v1/experiments/{id}/reaction-scheme
+| ChemDiaryClient method | Used by | Spike |
+| --- | --- | --- |
+| create_experiment(template, externalRef) | POST /experiments | 3 |
+| find_by_external_ref(externalRef) | POST /experiments (idempotency) | 10 |
+| get_experiment(experimentId) | GET experiment; PATCH, PUT and close checks | 4 |
+| list_template_worksheets(templateKey) | GET /templates | 4 |
+| write_worksheet(experimentId, key, data) | POST, PATCH, PUT | 5 and 7 |
+| close_experiment(experimentId) | POST close | 8 |
+
+**What each operation does**
+
+| Operation | Steps |
+| --- | --- |
+| Create and fill in one call | Validate the whole body; look up `externalRef`; create; write each worksheet; return per-worksheet results |
+| Create empty | Validate; look up `externalRef`; create; return `experimentId` with status created |
+| Fill later (PATCH) | Validate; get the experiment (exists, not closed); write each worksheet sent |
+| Fill one worksheet (PUT) | Validate the key and body; get the experiment; write that worksheet |
+| Close | Get the experiment; check mandatory worksheets are filled; close |
+
+## 4. Examples
+
+Illustrative only. Field names follow the matrix; values are placeholders.
+
+**1. Create and fill in one call:** POST /v1/experiments
 
 ```json
 {
-  "reactants": [
-    { "Reactant": "<name>", "Role": "<value>", "Material ID": "<id>", "Eq": 1.0 }
-  ],
-  "products": [ { "Product": "<name>", "Product ID": "<id>" } ]
+  "externalRef": "run-0001",
+  "template": "AutoLEAD",
+  "worksheets": {
+    "reactionScheme": {
+      "reactants": [
+        { "rxnId": "<id>", "reactant": "<name>", "role": "<value>", "materialId": "<id>", "equivalents": 1.0,
+          "sampleMass": { "value": 0.0, "unit": "<unit>" } }
+      ],
+      "products": [ { "rxnId": "<id>", "productId": "<id>", "product": "<name>" } ]
+    },
+    "procedure": { "content": "<procedure text>" },
+    "analytic": { "productFound": true, "chromatogram": "<file reference, to confirm>" },
+    "conclusion": { "content": "<text>" }
+  }
 }
 ```
 
 ```json
-{ "status": "complete", "written": ["reactants[0]", "products[0]"], "failed": [] }
+{
+  "experimentId": "<ChemDiary identifier>",
+  "status": "filled",
+  "message": "Experiment created and 4 worksheets written.",
+  "worksheets": {
+    "reactionScheme": { "result": "written" },
+    "procedure": { "result": "written" },
+    "analytic": { "result": "written" },
+    "conclusion": { "result": "written" }
+  }
+}
 ```
 
-**Rejected call (nothing written):**
+**2. Create now, fill later:** POST /v1/experiments with no `worksheets`
+
+```json
+{ "externalRef": "run-0002", "template": "AutoLEAD" }
+```
+
+```json
+{ "experimentId": "<ChemDiary identifier>", "status": "created", "message": "Experiment created. No worksheets written yet." }
+```
+
+Later: PATCH /v1/experiments/{experimentId}
+
+```json
+{ "worksheets": { "procedure": { "content": "<procedure text>" } } }
+```
+
+**3. Fill one worksheet from the template options**
+
+First GET /v1/templates/AutoLEAD:
+
+```json
+{
+  "templateKey": "AutoLEAD",
+  "worksheets": [
+    { "key": "reactionScheme", "name": "Reaction Scheme", "type": "tables", "mandatory": "?" },
+    { "key": "procedure", "name": "Procedure", "type": "text", "mandatory": "?" },
+    { "key": "analytic", "name": "Analytic", "type": "text+file", "mandatory": "?" }
+  ]
+}
+```
+
+Then PUT /v1/experiments/{experimentId}/worksheets/procedure:
+
+```json
+{ "content": "<procedure text>" }
+```
+
+**4. Close:** POST /v1/experiments/{experimentId}/close
+
+```json
+{ "experimentId": "<ChemDiary identifier>", "status": "closed", "message": "Experiment closed." }
+```
+
+**Rejected call, 422 (nothing written):**
 
 ```json
 {
   "status": "rejected",
+  "code": "VALIDATION_ERROR",
+  "message": "Nothing was written. 1 field needs attention.",
   "errors": [
-    { "field": "reactants[0].Role", "code": "MISSING_MANDATORY", "message": "Role is required" }
+    { "worksheet": "reactionScheme", "path": "reactants[0].role", "code": "MISSING_MANDATORY", "message": "role is required" }
   ]
 }
 ```
 
-**Partial result (a write failed midway):**
+**ChemDiary failed midway, 502:**
 
 ```json
 {
+  "experimentId": "<ChemDiary identifier>",
   "status": "partial",
-  "written": ["reactants[0]"],
-  "failed": [ { "field": "products[0]", "code": "ELN_ERROR", "retryable": true } ]
+  "code": "UPSTREAM_ERROR",
+  "retryable": true,
+  "message": "Procedure written. Analytic could not be saved. Send the same call again.",
+  "worksheets": {
+    "procedure": { "result": "written" },
+    "analytic": { "result": "failed", "retryable": true }
+  }
 }
 ```
 
-| Status | When |
-| --- | --- |
-| 200 / 201 | Written |
-| 400 / 422 | Bad JSON, or a missing or invalid field; nothing was written |
-| 401 / 403 | Missing or wrong API key |
-| 404 | Unknown experiment ID |
-| 409 | Same idempotency key with a different payload |
-| 502 / 503 | ChemDiary is unreachable; GBG may retry with the same key |
-
-**Complete reaction-scheme payload with every template column**
-
-This shows one reactant and one product with all columns from the template. Values are placeholders. Columns marked calculated in section 3 may be left out if ChemDiary derives them.
+**Close refused, 409:**
 
 ```json
 {
-  "reactants": [
-    {
-      "Rxn ID": "<rxn id>",
-      "Reactant": "<name>",
-      "Role": "<dropdown value>",
-      "Limit?": true,
-      "Barcode": "<barcode>",
-      "Location": "<location>",
-      "Reference": "<reference>",
-      "Material ID": "<building block id>",
-      "MF": "<formula>",
-      "FM": "<formula mass>",
-      "EM": "<exact mass>",
-      "MW": "<molecular weight>",
-      "Eq": 1.0,
-      "Sample Mass": { "value": 0.0, "unit": "<unit>" },
-      "Moles": { "value": 0.0, "unit": "<unit>" },
-      "Molarity": { "value": 0.0, "unit": "<unit>" },
-      "Vol": { "value": 0.0, "unit": "<unit>" },
-      "d": 0.0,
-      "CAS Number": "<cas>",
-      "MFCD": "<mfcd>",
-      "Structural Comment": "<text>",
-      "IUPAC Name": "<name>",
-      "% Wt": 0.0,
-      "Comment": "<text>"
-    }
-  ],
-  "products": [
-    {
-      "Rxn ID": "<rxn id>",
-      "Product ID": "<id>",
-      "Product": "<name>",
-      "MF": "<formula>",
-      "FM": "<formula mass>",
-      "EM": "<exact mass>",
-      "Actual Mass": { "value": 0.0, "unit": "<unit>" },
-      "Purity": 0.0,
-      "Yield": 0.0,
-      "Structural Comment": "<text>",
-      "Theo Mass": { "value": 0.0, "unit": "<unit>" },
-      "Theo Mol": { "value": 0.0, "unit": "<unit>" },
-      "Actual Mol": { "value": 0.0, "unit": "<unit>" },
-      "IUPAC Name": "<name>",
-      "CAS": "<cas>",
-      "Biomolecule 1 ID": "<id>",
-      "Biomolecule 2 ID": "<id>"
-    }
-  ]
+  "status": "rejected",
+  "code": "INCOMPLETE",
+  "message": "Not closed. These worksheets are not filled: analytic, conclusion.",
+  "missing": ["analytic", "conclusion"]
 }
 ```
 
-**Fill the analytic block:** PUT /v1/experiments/{id}/analytic
+## 5. Status codes and error shape
 
-```json
-{ "productFound": true, "chromatogram": "<file reference or upload, to confirm>" }
-```
+One error shape everywhere: `status`, `code`, a business-readable `message`, a list of `errors` with the worksheet and field path, and `retryable` where it applies.
 
-**Fill the procedure:** PUT /v1/experiments/{id}/procedure
+| Status | Code | When |
+| --- | --- | --- |
+| 200 / 201 | none | Written (201 for a new experiment) |
+| 400 / 422 | VALIDATION_ERROR | Bad JSON, or a missing or invalid field; nothing written |
+| 401 / 403 | UNAUTHORIZED | Missing or wrong API key |
+| 404 | NOT_FOUND | Unknown experiment, template or worksheet key |
+| 409 | EXPERIMENT_CLOSED | Write to a closed experiment |
+| 409 | INCOMPLETE | Close refused because mandatory worksheets are unfilled |
+| 409 | IDEMPOTENCY_CONFLICT | Same Idempotency-Key with a different body |
+| 502 / 503 | UPSTREAM_ERROR | ChemDiary failed or is unreachable; `retryable` tells the client to resend the same call |
 
-```json
-{ "content": "<procedure text, rich text or plain text, to confirm>" }
-```
+Closing an already closed experiment returns 200 with the same result, so a repeated close is harmless.
 
-## 5. Best practices and spikes
+## 6. REST best practices applied
 
-**REST best practices applied**
+1. **Resource-oriented URLs:** plural nouns, no verbs (except the one `close` action), version in the path.
+2. **Right method:** POST creates, GET reads, PATCH changes part, PUT replaces one worksheet. GET never changes anything.
+3. **One body shape:** `worksheets` is the same in create and PATCH, and a worksheet is the same in PATCH and PUT.
+4. **Idempotency:** the Idempotency-Key stores the key, a payload hash and the result. The same key with a different body returns 409.
+5. **Strict validation with Pydantic:** reject unknown fields, check mandatory fields and allowed values, and validate the whole call before the first ChemDiary write.
+6. **Stable API names:** camelCase field names that do not change when a template column is relabelled; the mapping layer translates.
+7. **Meaningful status codes** and one error shape with a machine-readable `code`, a field path and a plain-language `message`.
+8. **OpenAPI as the contract:** FastAPI generates it from the models; review it with the client team and run contract tests in CI.
+9. **API key handling:** `X-API-Key` over TLS only, read from a SCALe secret, compared in constant time, never logged, with rotation.
+10. **Typed values:** ISO 8601 dates, quantities as `{ value, unit }`, IDs as strings.
+11. **Resilient upstream calls:** short timeouts and bounded retries with backoff to ChemDiary, then a clear 502 or 503.
+12. **Observability:** structured logs with the correlation ID, endpoint and outcome; never log payload values or the key.
+13. **Stateless container,** configuration from environment variables, as for the other AutoLEAD APIs built from the same template.
+14. **Compatible changes only within a version;** a worksheet added through the registry is a compatible change.
+15. **Test doubles:** a mock ChemDiary for unit and contract tests, so the API is tested without the real system.
 
-1. **Resource-oriented URLs:** plural nouns, no verbs, version in the path (`/v1`).
-2. **Right HTTP method:** POST creates, PUT replaces a block, GET reads. GET never changes anything.
-3. **Meaningful status codes** and one error shape everywhere, with a machine-readable code, a field path and a `retryable` flag.
-4. **Idempotency-Key on every write:** store the key, a payload hash and the result; a repeat returns the stored result, and the same key with a different payload returns 409.
-5. **Strict validation with Pydantic models:** reject unknown fields, check mandatory fields and allowed values, and do it before any ChemDiary write. Return 422 with the field paths.
-6. **OpenAPI is the contract:** FastAPI generates it from the models; review it with Biosero and add contract tests in CI.
-7. **API key handling:** send it in the `X-API-Key` header over TLS only, read it from a SCALe secret, compare in constant time, never log it, and support rotation.
-8. **Consistent data types:** ISO 8601 dates, explicit units on every quantity, IDs as strings.
-9. **Resilient calls to ChemDiary:** short timeouts and bounded retries with backoff, then a clear 502 or 503 with `retryable`.
-10. **Observability:** structured logs with the correlation ID, endpoint and outcome; never log payload values or the key. Provide `/health`.
-11. **Stateless container, configuration from environment variables**, as for the other AutoLEAD APIs built from the same template.
-12. **Backward-compatible changes only within a version;** a template change bumps the version.
-13. **Test doubles:** a mock ChemDiary and a sample GBG client, so the API can be tested without the lab.
+## 7. Spikes for Phase 1
 
-**Spikes that decide the design**
+All spikes that decide the design, in the order to start them. Spikes 0 to 3 start first and run in parallel where they do not depend on each other.
 
-| # | Spike | Question | Output |
-| --- | --- | --- | --- |
-| 0 | Access (prerequisite, start now) | Do we have the ChemDiary dev environment, a service account, repo access and the SCALe non-prod namespace? | Everything the spikes need |
-| 1 | ChemDiary API walking skeleton | From a FastAPI call, can we create an experiment from the template and fill one block, then every block, including tables and the chromatogram file? | Call sequence per block; list of gaps |
-| 2 | Pipeline and deployment skeleton | Can a hello-world container build on the internal runners, push to the registry and run on SCALe non-prod, reachable from GBG's network? | Working pipeline and network path |
-| 3 | Template behaviour | Do API writes trigger the automations (Samples and Container tables), and which fields are calculated? | Final endpoint and payload list |
-| 4 | GBG interface | Can GBG send an API key header and wait for a synchronous reply with the experiment ID? What are the timeouts and payload sizes? | Agreed contract with Biosero |
-| 5 | State and idempotency | Is there a persistent store on SCALe? If not, can we keep GBG's run ID in the experiment and look it up? | Idempotency design |
+| # | Spike | Question to answer | Output | Depends on |
+| --- | --- | --- | --- | --- |
+| 0 | Access (prerequisite) | Do we have the ChemDiary dev environment, API documentation, repo access and the SCALe non-prod namespace? | Everything the other spikes need | None |
+| 1 | Authentication | How does the service authenticate to ChemDiary (service account, token lifetime)? How is the client's API key issued, stored on SCALe and rotated? | Auth design | 0 |
+| 2 | Pipeline and deployment skeleton | Can a hello-world container build on the internal runners, use the internal package mirror and base images, push to the registry and run on SCALe non-prod, reachable by a client? | Working pipeline and network path | 0 |
+| 3 | Create an experiment | How does the ChemDiary API create an experiment from the AutoLEAD template? What is the unique identifier, and can a name or reference be set? | Create call sequence | 0, 1 |
+| 4 | Read state and template options | Can we read an experiment's state and which worksheets are filled? Can we list the template's worksheet options from ChemDiary, or must they be configured? | Read call sequence; source of the options | 3 |
+| 5 | Write each worksheet type | How are the reaction scheme tables, rich-text worksheets, the Analytic variable and chromatogram file, and the Samples and Container tables written? Which text format is accepted? | Call sequence per worksheet; gaps | 3 |
+| 6 | Template behaviour | Do API writes trigger the template automations (for example Samples and Container tables from the structure)? Which fields are calculated or read-only? | Final field and endpoint list | 5 |
+| 7 | Update semantics | Does writing a worksheet again replace it or merge into it? What happens if a person edits the same experiment in ChemDiary at the same time? | PUT and PATCH rules | 5 |
+| 8 | Close an experiment | What does closing mean in ChemDiary? What does it require, can it be done through the API, and can it be undone or edited afterwards? | Close call sequence and preconditions | 3, 4 |
+| 9 | Validation and limits | What does ChemDiary enforce (mandatory fields, allowed values, units)? What are its error formats, rate limits, payload sizes and timeouts? | Mandatory flags for the matrix; error mapping; limits | 5 |
+| 10 | Idempotency and state | Is there a persistent store on SCALe? If not, can the client's `externalRef` be kept in the experiment and looked up? | Idempotency design | 3 |
+| 11 | Client contract check | Does the API's contract suit its first client: header and key handling, timeouts, response sizes, the need for a synchronous reply? | Agreed contract | 3 |
 
-Start spikes 1 and 2 in parallel, run spike 4 as a conversation with Biosero meanwhile, and do spike 3 after spike 1.
+Start spikes 0, 1, 2 and 3 first. Spikes 4 and 5 follow spike 3; spikes 6 to 9 follow spike 5; spikes 10 and 11 can run alongside.
