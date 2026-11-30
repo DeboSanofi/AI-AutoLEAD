@@ -1,6 +1,6 @@
 # AI AutoLEAD – ChemDiary Integration: Draft BRD
 
-Draft of 24 Nov 2026, updated 30 Nov 2026.
+Draft of 24 Nov 2026, updated 1 Dec 2026.
 
 AI AutoLEAD needs a simple REST API that lets a client (first the lab orchestration software GBG) create experiments in the ELN ChemDiary, fill their worksheets and close them, with no human data entry. This draft is based on the onboarding call of 13 Nov 2026 (transcript only) and is for review by the Tech Lead and Product Managers.
 
@@ -48,7 +48,7 @@ Phase 1 is deliberately narrow: create, fill and close experiments through the A
 | --- | --- | --- | --- |
 | BR-01 | A client can create an experiment from the AutoLEAD template with one call and receive its unique identifier (`experimentId`) | 1 | Must |
 | BR-02 | A client can create the experiment and fill all worksheets in the same call | 1 | Must |
-| BR-03 | A client can create an experiment without content and fill it later using its `experimentId` | 1 | Must |
+| BR-03 | A client can create an experiment without content, and can fill any empty experiment (including one a person created in ChemDiary) using its `experimentId` | 1 | Must |
 | BR-04 | A client can fill or update a single worksheet, chosen from the template's worksheet options | 1 | Must |
 | BR-05 | The API lists the template's worksheet options (key, name, type, mandatory) | 1 | Must |
 | BR-06 | A client can close an experiment; the API refuses and lists what is missing if mandatory worksheets are unfilled | 1 | Must |
@@ -99,22 +99,26 @@ Development can start once the template is frozen, the field mapping is agreed a
 
 **Technical spikes for Phase 1** (full detail in the [Technical Overview](TECHNICAL_OVERVIEW.md))
 
+An experiment with no worksheet filled is a normal case, whether the API created it or a person did in ChemDiary. Spikes 4 and 6 check how to recognise and fill it.
+
 | # | Spike | Question to answer | Output |
 | --- | --- | --- | --- |
 | 0 | Access (prerequisite) | Do we have the ChemDiary dev environment, API documentation, repo access and the SCALe non-prod namespace? | Everything the other spikes need |
-| 1 | Authentication | How does the service authenticate to ChemDiary? How is the client's API key issued, stored on SCALe and rotated? | Auth design |
+| 1 | Authentication and permissions | How does the service authenticate to ChemDiary, and can it read and write experiments created by other users? How is the client's API key issued, stored on SCALe and rotated? | Auth design and permission model |
 | 2 | Pipeline and deployment skeleton | Can a hello-world container build on the internal runners, push to the registry and run on SCALe non-prod, reachable by a client? | Working pipeline and network path |
-| 3 | Create an experiment | How does ChemDiary create an experiment from the template? What is the unique identifier, and can a reference be set? | Create call sequence |
-| 4 | Read state and template options | Can we read an experiment's state and the template's worksheet options from ChemDiary? | Read call sequence; source of the options |
-| 5 | Write each worksheet type | How are the reaction scheme tables, rich-text worksheets, the Analytic variable and chromatogram file, and the Samples and Container tables written? | Call sequence per worksheet; gaps |
-| 6 | Template behaviour | Do API writes trigger the template automations? Which fields are calculated or read-only? | Final field and endpoint list |
-| 7 | Update semantics | Does writing a worksheet again replace it or merge? What if a person edits at the same time? | PUT and PATCH rules |
-| 8 | Close an experiment | What does closing mean in ChemDiary, what does it require, and can it be done through the API? | Close call sequence and preconditions |
-| 9 | Validation and limits | What does ChemDiary enforce (mandatory fields, values, units)? What are its error formats and limits? | Mandatory flags for the matrix; error mapping |
-| 10 | Idempotency and state | Is there a persistent store on SCALe? If not, can the client's `externalRef` be kept in the experiment and looked up? | Idempotency design |
-| 11 | Client contract check | Does the contract suit its first client (keys, timeouts, response sizes, synchronous reply)? | Agreed contract |
+| 3 | Create an experiment | Can ChemDiary create an experiment from the template with no content and with content? What does the template pre-fill? What is the unique identifier? | Create call sequence |
+| 4 | Read state and detect "unfilled" | What does an empty experiment look like? How do we tell, per worksheet, whether it is unfilled or filled? | Rule for created, partial and filled |
+| 5 | Template worksheet options | Can we list the template's worksheets from ChemDiary, or must they be configured? | Source of the options |
+| 6 | Adopt an existing experiment | Can the API fill, update and close an experiment a person created in ChemDiary, using only its identifier? | Rules for experiments not created by the API |
+| 7 | Write each worksheet type | How are the reaction scheme tables, rich-text worksheets, the Analytic variable and chromatogram file, and the Samples and Container tables written? | Call sequence per worksheet; gaps |
+| 8 | Template behaviour | Do API writes trigger the template automations? Which fields are calculated or read-only? | Final field and endpoint list |
+| 9 | Update semantics | Does writing a worksheet again replace it or merge? What if a person edits at the same time? | PUT and PATCH rules |
+| 10 | Close an experiment | What does closing mean, what does it require, can an empty experiment be closed, and can it be done through the API? | Close call sequence and preconditions |
+| 11 | Validation and limits | What does ChemDiary enforce (mandatory fields, values, units)? What are its error formats and limits? | Mandatory flags for the matrix; error mapping |
+| 12 | Idempotency and state | Is there a persistent store on SCALe? If not, can the client's `externalRef` be kept in the experiment? What replaces it for an adopted experiment? | Idempotency design |
+| 13 | Client contract check | Does the contract suit its first client (keys, timeouts, response sizes, synchronous reply)? | Agreed contract |
 
-Start spikes 0, 1, 2 and 3 first. Spikes 4 and 5 follow spike 3; spikes 6 to 9 follow spike 5; spikes 10 and 11 can run alongside.
+Start spikes 0, 1, 2 and 3 first. Spikes 4, 5 and 6 follow spike 3 (spike 6 as soon as spikes 1 and 3 are done, because it can change the design); spike 7 follows spikes 3 and 4; spikes 8, 9 and 11 follow spike 7; spike 10 follows spikes 3 and 4; spikes 12 and 13 can run alongside.
 
 ## 7. Assumptions, risks, open questions and next steps
 
@@ -134,7 +138,7 @@ Start spikes 0, 1, 2 and 3 first. Spikes 4 and 5 follow spike 3; spikes 6 to 9 f
 
 **Open questions**
 
-- What does closing an experiment mean in ChemDiary, and can it be done through the API (spike 8)?
+- What does closing an experiment mean in ChemDiary, and can it be done through the API (spike 10)?
 - Who is the named lab head for automatic registration and publishing?
 - What call volume and latency are expected per experiment?
 - Which hosting and deployment pattern will the middleware use?

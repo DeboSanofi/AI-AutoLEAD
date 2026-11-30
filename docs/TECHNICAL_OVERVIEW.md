@@ -1,6 +1,6 @@
 # AI AutoLEAD – ChemDiary REST API: Technical Overview (Draft)
 
-Draft of 30 Nov 2026.
+Draft of 30 Nov 2026, spike list updated 1 Dec 2026.
 
 This overview describes a simple REST API that lets any client create an experiment in ChemDiary from the AutoLEAD template, fill its worksheets, and close it. The API does not depend on how its client works. It owns three things: a clean REST contract, a mapping from that contract to ChemDiary fields (see the [Field Mapping Matrix](FIELD_MAPPING_MATRIX.md)), and the calls to the ChemDiary API. Behaviour that depends on the ChemDiary API is marked as a spike in section 7.
 
@@ -21,6 +21,7 @@ This overview describes a simple REST API that lets any client create an experim
 - **Validate everything first, then write:** a rejected call writes nothing.
 - **Safe to repeat:** every write carries an Idempotency-Key, and create also carries a client `externalRef`.
 - **Clear results:** every response says what was written and what was not, in words a business user can read.
+- **Works on any experiment of the template:** including one a person created in ChemDiary and left empty. The API only needs its identifier, and `externalRef` is optional there.
 - **Easy to extend:** a new worksheet means one model, one mapping entry and one registry line, with no new endpoint.
 
 ## 2. Endpoint structure
@@ -31,7 +32,7 @@ Version in the path (`/v1`), bumped when the template changes in a way the contr
 | --- | --- | --- |
 | GET /v1/templates/{templateKey} | The template's worksheet options: key, name, type, mandatory | 3 |
 | POST /v1/experiments | Create from the template. With `worksheets` it fills them in the same call; without it creates an empty experiment | 1 and 2 |
-| GET /v1/experiments/{experimentId} | State: status, which worksheets are filled, link to ChemDiary | all |
+| GET /v1/experiments/{experimentId} | State: status, whether each worksheet is filled or unfilled, link to ChemDiary | all |
 | PATCH /v1/experiments/{experimentId} | Fill or update several worksheets; only the worksheets sent change | 2 and 3 |
 | PUT /v1/experiments/{experimentId}/worksheets/{worksheetKey} | Replace one worksheet | 3 |
 | POST /v1/experiments/{experimentId}/close | Close the experiment | 4 |
@@ -54,7 +55,7 @@ Version in the path (`/v1`), bumped when the template changes in a way the contr
 
 | Status | Meaning |
 | --- | --- |
-| created | The experiment exists; no worksheet has been written |
+| created | The experiment exists and no worksheet is filled. This includes an experiment a person created in ChemDiary and left empty |
 | partial | Some worksheets are written, but not every mandatory one |
 | filled | Every mandatory worksheet is written; it can be closed |
 | closed | Closed in ChemDiary; further writes are refused with 409 |
@@ -80,11 +81,11 @@ The service layer talks to ChemDiary only through six methods. Their ChemDiary c
 | ChemDiaryClient method | Used by | Spike |
 | --- | --- | --- |
 | create_experiment(template, externalRef) | POST /experiments | 3 |
-| find_by_external_ref(externalRef) | POST /experiments (idempotency) | 10 |
-| get_experiment(experimentId) | GET experiment; PATCH, PUT and close checks | 4 |
-| list_template_worksheets(templateKey) | GET /templates | 4 |
-| write_worksheet(experimentId, key, data) | POST, PATCH, PUT | 5 and 7 |
-| close_experiment(experimentId) | POST close | 8 |
+| find_by_external_ref(externalRef) | POST /experiments (idempotency) | 12 |
+| get_experiment(experimentId) (including which worksheets are filled) | GET experiment; PATCH, PUT and close checks | 4 and 6 |
+| list_template_worksheets(templateKey) | GET /templates | 5 |
+| write_worksheet(experimentId, key, data) | POST, PATCH, PUT | 7 and 9 |
+| close_experiment(experimentId) | POST close | 10 |
 
 **What each operation does**
 
@@ -255,21 +256,23 @@ Closing an already closed experiment returns 200 with the same result, so a repe
 
 ## 7. Spikes for Phase 1
 
-All spikes that decide the design, in the order to start them. Spikes 0 to 3 start first and run in parallel where they do not depend on each other.
+All spikes that decide the design, in the order to start them. Spikes 0 to 3 start first and run in parallel where they do not depend on each other. An experiment with no worksheet filled is a normal case: it may have been created through the API or by a person in ChemDiary, so spikes 4 and 6 check how to recognise and fill it.
 
 | # | Spike | Question to answer | Output | Depends on |
 | --- | --- | --- | --- | --- |
 | 0 | Access (prerequisite) | Do we have the ChemDiary dev environment, API documentation, repo access and the SCALe non-prod namespace? | Everything the other spikes need | None |
-| 1 | Authentication | How does the service authenticate to ChemDiary (service account, token lifetime)? How is the client's API key issued, stored on SCALe and rotated? | Auth design | 0 |
+| 1 | Authentication and permissions | How does the service authenticate to ChemDiary (service account, token lifetime)? Can the service account read and write experiments created by other users? How is the client's API key issued, stored on SCALe and rotated? | Auth design and permission model | 0 |
 | 2 | Pipeline and deployment skeleton | Can a hello-world container build on the internal runners, use the internal package mirror and base images, push to the registry and run on SCALe non-prod, reachable by a client? | Working pipeline and network path | 0 |
-| 3 | Create an experiment | How does the ChemDiary API create an experiment from the AutoLEAD template? What is the unique identifier, and can a name or reference be set? | Create call sequence | 0, 1 |
-| 4 | Read state and template options | Can we read an experiment's state and which worksheets are filled? Can we list the template's worksheet options from ChemDiary, or must they be configured? | Read call sequence; source of the options | 3 |
-| 5 | Write each worksheet type | How are the reaction scheme tables, rich-text worksheets, the Analytic variable and chromatogram file, and the Samples and Container tables written? Which text format is accepted? | Call sequence per worksheet; gaps | 3 |
-| 6 | Template behaviour | Do API writes trigger the template automations (for example Samples and Container tables from the structure)? Which fields are calculated or read-only? | Final field and endpoint list | 5 |
-| 7 | Update semantics | Does writing a worksheet again replace it or merge into it? What happens if a person edits the same experiment in ChemDiary at the same time? | PUT and PATCH rules | 5 |
-| 8 | Close an experiment | What does closing mean in ChemDiary? What does it require, can it be done through the API, and can it be undone or edited afterwards? | Close call sequence and preconditions | 3, 4 |
-| 9 | Validation and limits | What does ChemDiary enforce (mandatory fields, allowed values, units)? What are its error formats, rate limits, payload sizes and timeouts? | Mandatory flags for the matrix; error mapping; limits | 5 |
-| 10 | Idempotency and state | Is there a persistent store on SCALe? If not, can the client's `externalRef` be kept in the experiment and looked up? | Idempotency design | 3 |
-| 11 | Client contract check | Does the API's contract suit its first client: header and key handling, timeouts, response sizes, the need for a synchronous reply? | Agreed contract | 3 |
+| 3 | Create an experiment | Can ChemDiary create an experiment from the AutoLEAD template with no content, and with content? What does the template pre-fill? What is the unique identifier, and can a reference be set? | Create call sequence | 0, 1 |
+| 4 | Read state and detect "unfilled" | What does an empty experiment look like (template default text, placeholders such as "[add found/not found]")? How do we tell, per worksheet, whether it is unfilled or filled? | Rule for deriving created, partial and filled | 3 |
+| 5 | Template worksheet options | Can we list the template's worksheets, with type and mandatory flag, from ChemDiary, or must they be configured? | Source of the options | 3 |
+| 6 | Adopt an existing experiment | Can the API fill, update and close an experiment a person created in ChemDiary, using only its identifier? Is the template and its version checked? | Rules for experiments not created by the API | 1, 3 |
+| 7 | Write each worksheet type | How are the reaction scheme tables, rich-text worksheets, the Analytic variable and chromatogram file, and the Samples and Container tables written into an empty experiment? Which text format is accepted? | Call sequence per worksheet; gaps | 3, 4 |
+| 8 | Template behaviour | Do API writes trigger the template automations (for example Samples and Container tables from the structure)? Which fields are calculated or read-only? | Final field and endpoint list | 7 |
+| 9 | Update semantics | Does writing a worksheet again replace it or merge into it? What happens if a person edits the same experiment at the same time? | PUT and PATCH rules | 7 |
+| 10 | Close an experiment | What does closing mean in ChemDiary? What does it require, and can it be done through the API? Can an experiment with nothing filled be closed, or is that refused? Can it be undone? | Close call sequence and preconditions | 3, 4 |
+| 11 | Validation and limits | What does ChemDiary enforce (mandatory fields, allowed values, units)? What are its error formats, rate limits, payload sizes and timeouts? | Mandatory flags for the matrix; error mapping; limits | 7 |
+| 12 | Idempotency and state | Is there a persistent store on SCALe? Can the client's `externalRef` be kept in the experiment and looked up? What replaces it for an adopted experiment (the Idempotency-Key alone)? | Idempotency design | 3 |
+| 13 | Client contract check | Does the API's contract suit its first client: header and key handling, timeouts, response sizes, the need for a synchronous reply? | Agreed contract | 3 |
 
-Start spikes 0, 1, 2 and 3 first. Spikes 4 and 5 follow spike 3; spikes 6 to 9 follow spike 5; spikes 10 and 11 can run alongside.
+Start spikes 0, 1, 2 and 3 first. Spikes 4, 5 and 6 follow spike 3; run spike 6 as soon as spikes 1 and 3 are done, because it can change the design. Spike 7 follows spikes 3 and 4; spikes 8, 9 and 11 follow spike 7; spike 10 follows spikes 3 and 4. Spikes 12 and 13 can run alongside.
