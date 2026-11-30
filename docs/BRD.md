@@ -1,30 +1,30 @@
 # AI AutoLEAD – ChemDiary Integration: Draft BRD
 
-Draft of 24 Nov 2026.
+Draft of 24 Nov 2026, updated 30 Nov 2026.
 
-AI AutoLEAD needs a middleware that lets the lab orchestration software (GBG) write experiment data into the ELN ChemDiary through one simple API call per workflow step, with no human data entry. This draft is based on the onboarding call of 13 Nov 2026 (transcript only) and is for review by the Tech Lead and Product Managers.
+AI AutoLEAD needs a simple REST API that lets a client (first the lab orchestration software GBG) create experiments in the ELN ChemDiary, fill their worksheets and close them, with no human data entry. This draft is based on the onboarding call of 13 Nov 2026 (transcript only) and is for review by the Tech Lead and Product Managers.
 
 ## 1. Purpose and background
 
 - **Programme:** AI AutoLEAD builds a largely automated early-discovery lab that covers the full Design–Make–Test–Analyze cycle. Design is compound design, Make is chemistry/synthesis, Test is biology assays, and Analyze feeds results back into the next design.
 - **What is new:** Test (biology) is already well automated at the site. The Make (chemistry) lab is the new part: two large Hamilton stores, plus reaction, work-up, purification and analytics stations.
 - **The problem:** Every Make step must still be documented in the ELN. GBG (Green Button Go, the control software from the lab vendor Biosero) runs the physical workflow, but calling ChemDiary directly would need about 20 steps per worksheet and make GBG workflows unreadable.
-- **The ask:** Build a middleware (working name "AutoLEAD–ChemDiary API") that GBG calls with structured JSON, and that translates each call into the multiple ChemDiary API calls needed to create and fill an experiment.
-- **Starting point:** An AutoLEAD-specific ChemDiary template, built with the ChemDiary vendor, is reported to be 95–99% complete. Field mapping between GBG's data and the template is under way with the users.
+- **The ask:** Build a REST API (working name "AutoLEAD–ChemDiary API") that any client calls with structured JSON, and that translates each call into the multiple ChemDiary API calls needed to create, fill and close an experiment.
+- **Starting point:** An AutoLEAD-specific ChemDiary template, built with the ChemDiary vendor, is reported to be 95–99% complete. The field mapping between the API and the template is documented in the Field Mapping Matrix.
 
 ## 2. Scope and phasing
 
-Phase 1 is deliberately narrow: create the experiment and fill its worksheets from GBG data, with no business logic in the middleware.
+Phase 1 is deliberately narrow: create, fill and close experiments through the API, with no business logic in the API.
 
 | Phase | In scope | Notes |
 | --- | --- | --- |
-| 1 (now) | Create experiment from the AutoLEAD template; one simple API per worksheet (e.g. work-up) that accepts structured JSON and writes it to ChemDiary | Workflow logic stays entirely in GBG |
-| 2 | Initiate analytical requests (offline analytics tasks) and return the purity result to GBG | Orchestrator then decides on compound registration and publishing |
-| 3 | Event and notification callbacks back to GBG as required | Mechanism (direct response vs. webhook plus callback) to be agreed with Biosero |
+| 1 (now) | Create an experiment from the AutoLEAD template, empty or filled in one call; fill or update worksheets by `experimentId`; list the template's worksheet options; close the experiment | No workflow logic in the API; the client decides what to send and when |
+| 2 | Initiate analytical requests (offline analytics tasks) and return the purity result to the client | Orchestrator then decides on compound registration and publishing |
+| 3 | Event and notification callbacks to the client as required | Mechanism (direct response vs. webhook plus callback) to be agreed with Biosero |
 
 **Out of scope for Phase 1:**
 
-- Workflow orchestration or decision logic (owned by GBG).
+- Workflow orchestration or decision logic (owned by the client).
 - Any target system other than ChemDiary; this project covers the ChemDiary integration only.
 - Review and signing of experiments, which the ChemDiary API does not cover per the call. Registration and publishing are expected to be automatic, with a reference to the responsible lab head agreed with the patent department.
 
@@ -37,7 +37,7 @@ Phase 1 is deliberately narrow: create the experiment and fill its worksheets fr
 | Second "Jan" (chemist user) | Business user | Will walk through the template manually; same first name as the lead, so use surnames in invites |
 | Debosmita Bose | Product Owner (IN) | Translates this into user stories; coordinates developers |
 | Gernot, Deepak | Technical contacts | Input on hosting and deployment of the middleware |
-| GBG (Green Button Go) | Lab orchestration software | Provided by Biosero; calls our API |
+| GBG (Green Button Go) | Lab orchestration software | Provided by Biosero; the first client of the API |
 | ChemDiary | Make-side ELN | Target system for this project |
 | ChemDiary vendor | Template and API support | Referred to as "RAVI"/"Reviti" in the transcript; confirm exact name |
 | Patent department | Governance | Agreed automatic registration/publishing with lab-head reference |
@@ -46,31 +46,34 @@ Phase 1 is deliberately narrow: create the experiment and fill its worksheets fr
 
 | ID | Requirement | Phase | Priority |
 | --- | --- | --- | --- |
-| BR-01 | GBG can create a ChemDiary experiment from the AutoLEAD template with one API call, and receive the experiment/notebook reference ID back | 1 | Must |
-| BR-02 | GBG can populate each AutoLEAD worksheet (e.g. work-up) with one API call per worksheet using structured JSON | 1 | Must |
-| BR-03 | The API fills all mandatory template fields and supports optional fields that depend on the reaction step | 1 | Must |
-| BR-04 | Reaction scheme data (building blocks, reagents, solvents, products) reaches ChemDiary so reactant and product tables populate | 1 | Must |
-| BR-05 | No manual data entry in ChemDiary during Make; entries are made without human interaction | 1 | Must |
-| BR-06 | Field mapping between GBG data and the template is documented, with gaps and extra data sources identified | 1 | Must |
-| BR-07 | The ELN reference ID is returned to GBG; the exact exchange pattern (synchronous reply, or webhook plus callback) is agreed with Biosero | 1 | Should |
-| BR-08 | GBG can trigger analytical requests (tasks) for final compounds, and the resulting purity is returned to GBG | 2 | Should |
-| BR-09 | Compound registration and publishing / experiment closure can be triggered automatically, with a lab-head reference | 2 | Should |
-| BR-10 | Event notifications back to GBG where required | 3 | Could |
-| BR-11 | Solution is deployable as a containerised service | 1 | Should |
+| BR-01 | A client can create an experiment from the AutoLEAD template with one call and receive its unique identifier (`experimentId`) | 1 | Must |
+| BR-02 | A client can create the experiment and fill all worksheets in the same call | 1 | Must |
+| BR-03 | A client can create an experiment without content and fill it later using its `experimentId` | 1 | Must |
+| BR-04 | A client can fill or update a single worksheet, chosen from the template's worksheet options | 1 | Must |
+| BR-05 | The API lists the template's worksheet options (key, name, type, mandatory) | 1 | Must |
+| BR-06 | A client can close an experiment; the API refuses and lists what is missing if mandatory worksheets are unfilled | 1 | Must |
+| BR-07 | The API validates all mandatory fields and values before any write and rejects the whole call if invalid | 1 | Must |
+| BR-08 | Every response gives a result per worksheet and a business-readable message on success and on failure | 1 | Must |
+| BR-09 | Repeating a call with the same idempotency key returns the same result and never duplicates data | 1 | Must |
+| BR-10 | Field mapping between the API and the ChemDiary template is documented, with gaps identified | 1 | Must |
+| BR-11 | The API is a containerised Python FastAPI service on SCALe with simple API key authentication | 1 | Should |
+| BR-12 | A client can initiate analytical requests and receive the purity result | 2 | Should |
+| BR-13 | Compound registration and publishing can be triggered automatically, with a lab-head reference | 2 | Should |
+| BR-14 | Event notifications where required | 3 | Could |
 
 ## 5. High-level solution and data flow
 
 ```mermaid
 flowchart LR
-    GBG["GBG (Biosero)<br/>controls lab robots<br/>owns workflow logic"]
+    GBG["API client<br/>first client: GBG (Biosero)<br/>decides what to send and when"]
     MW["Middleware API (new)<br/>one endpoint per worksheet<br/>maps JSON to ChemDiary<br/>no workflow logic in Phase 1"]
     CD["ChemDiary (ELN)<br/>AutoLEAD template<br/>experiment, worksheets"]
-    GBG -- "JSON per step" --> MW
+    GBG -- "JSON request" --> MW
     MW -- "API calls" --> CD
-    MW -- "ref. ID" --> GBG
+    MW -- "experimentId, results" --> GBG
 ```
 
-GBG sends structured JSON per workflow step; the middleware turns each into the ChemDiary calls and returns the experiment reference ID. Phase 2 also returns the analytics purity result, and the exact return mechanism is still open (see BR-07).
+The client sends structured JSON; the API validates it, makes the ChemDiary calls and returns the experiment identifier and a result for each worksheet. Phase 2 also returns the analytics purity result.
 
 ## 6. Prerequisites
 
@@ -80,44 +83,50 @@ Development can start once the template is frozen, the field mapping is agreed a
 | --- | --- | --- | --- | --- |
 | P1 | Template walkthrough call with the business and the second Jan, covering a full run-through of all worksheets | Business | Debosmita, Jan H. | User stories |
 | P2 | Final AutoLEAD template frozen (or change process agreed) | Business | Jan H. | Development |
-| P3 | Field mapping: ChemDiary fields vs. data GBG holds; list of gaps and extra sources | Business | Jan H., users | API contract |
+| P3 | Field mapping: API fields vs. ChemDiary template fields; list of gaps and extra sources | Business | Jan H., users | API contract |
 | P4 | Worked example of a manually filled experiment per worksheet, with expected values | Business | Second Jan | Test cases |
 | P5 | Agreement on mandatory vs. optional fields per reaction step | Business | Jan H., users | API contract |
 | P6 | Patent department decision on automatic registration/publishing and lab-head reference confirmed | Business | Jan H. | Phase 2 |
 | P7 | Access to AutoLEAD Teams site and latest presentation deck | Business | Jan H. | Now |
 | P8 | ChemDiary dev environment, API documentation, a service account, repo access and the SCALe non-prod namespace | Technical | Martin, ChemDiary vendor | Spikes |
-| P9 | Four technical spikes completed (see below) | Technical | Tech team | Development |
+| P9 | Phase 1 technical spikes completed (see below) | Technical | Tech team | Development |
 | P10 | OpenAPI spec and JSON schema per template block, reviewed with Biosero | Technical | Tech team, Biosero | Development |
 | P11 | Deployment note: SCALe non-prod now, prod namespace still to be defined, and the network path from the lab to the service | Technical | Gernot, Martin, Deepak | Development |
 | P12 | Non-functional targets: availability, expected call volume, logging and audit trail | Technical | Tech Lead | Design |
-| P13 | GBG test or sandbox endpoint to run end-to-end tests | Technical | Biosero | Integration test |
+| P13 | Client test setup (a test client or sandbox) to run end-to-end tests | Technical | Biosero | Integration test |
 
-**Design principle:** a simple REST API (Python FastAPI container on SCALe, built from the shared AutoLEAD middleware template) with few endpoints, plain JSON, a simple API key because GBG is the only consumer, no workflow logic, an idempotency key on every write, and validation before anything is written to ChemDiary.
+**Design principle:** a simple REST API (Python FastAPI container on SCALe, built from the shared AutoLEAD middleware template) with few endpoints, plain JSON, a simple API key, no workflow logic, an idempotency key on every write, and validation of the whole call before anything is written to ChemDiary. The API does not depend on how its client works.
 
-**Technical spikes (Phase 2 of the timeline plan)**
+**Technical spikes for Phase 1** (full detail in the [Technical Overview](TECHNICAL_OVERVIEW.md))
 
 | # | Spike | Question to answer | Output |
 | --- | --- | --- | --- |
-| 0 | Access (prerequisite, start now) | Do we have the ChemDiary dev environment, a service account, repo access and the SCALe non-prod namespace? | Everything the spikes need |
-| 1 | ChemDiary API walking skeleton | From a FastAPI call, can we create an experiment from the template and fill one block, then every block, including tables and the chromatogram file? | Call sequence per block; list of gaps |
-| 2 | Pipeline and deployment skeleton | Can a hello-world container build on the internal runners, push to the registry and run on SCALe non-prod, reachable from GBG's network? | Working pipeline and network path |
-| 3 | Template behaviour | Do API writes trigger the template automations? Which fields are calculated? | Final endpoint and payload list |
-| 4 | GBG interface | Can GBG send an API key header and wait for a synchronous reply with the experiment ID? What are the timeouts and payload sizes? | Agreed contract with Biosero |
-| 5 | State and idempotency | Is there a persistent store on SCALe? If not, can GBG's run ID be kept in the experiment and looked up? | Idempotency design |
+| 0 | Access (prerequisite) | Do we have the ChemDiary dev environment, API documentation, repo access and the SCALe non-prod namespace? | Everything the other spikes need |
+| 1 | Authentication | How does the service authenticate to ChemDiary? How is the client's API key issued, stored on SCALe and rotated? | Auth design |
+| 2 | Pipeline and deployment skeleton | Can a hello-world container build on the internal runners, push to the registry and run on SCALe non-prod, reachable by a client? | Working pipeline and network path |
+| 3 | Create an experiment | How does ChemDiary create an experiment from the template? What is the unique identifier, and can a reference be set? | Create call sequence |
+| 4 | Read state and template options | Can we read an experiment's state and the template's worksheet options from ChemDiary? | Read call sequence; source of the options |
+| 5 | Write each worksheet type | How are the reaction scheme tables, rich-text worksheets, the Analytic variable and chromatogram file, and the Samples and Container tables written? | Call sequence per worksheet; gaps |
+| 6 | Template behaviour | Do API writes trigger the template automations? Which fields are calculated or read-only? | Final field and endpoint list |
+| 7 | Update semantics | Does writing a worksheet again replace it or merge? What if a person edits at the same time? | PUT and PATCH rules |
+| 8 | Close an experiment | What does closing mean in ChemDiary, what does it require, and can it be done through the API? | Close call sequence and preconditions |
+| 9 | Validation and limits | What does ChemDiary enforce (mandatory fields, values, units)? What are its error formats and limits? | Mandatory flags for the matrix; error mapping |
+| 10 | Idempotency and state | Is there a persistent store on SCALe? If not, can the client's `externalRef` be kept in the experiment and looked up? | Idempotency design |
+| 11 | Client contract check | Does the contract suit its first client (keys, timeouts, response sizes, synchronous reply)? | Agreed contract |
 
-Start spikes 1 and 2 in parallel, run spike 4 as a conversation with Biosero meanwhile, and do spike 3 after spike 1. Hosting and authentication are already fixed: Python FastAPI on SCALe with a simple API key.
+Start spikes 0, 1, 2 and 3 first. Spikes 4 and 5 follow spike 3; spikes 6 to 9 follow spike 5; spikes 10 and 11 can run alongside.
 
 ## 7. Assumptions, risks, open questions and next steps
 
 **Assumptions**
 
-- GBG holds the workflow logic and knows what was planned and which template applies; the middleware only relays and transforms data.
+- The client holds any workflow logic; the API only validates, maps and writes data.
 - The ChemDiary vendor's API catalogue covers everything needed except review/signing.
 - Lab processes are harmonised enough that a fixed set of worksheets covers all reactions.
 
 **Risks**
 
-- GBG may not hold every field the template needs (e.g. building-block properties), so extra data sources may be required.
+- The client may not hold every field the template needs (e.g. building-block properties), so extra data sources may be required.
 - Template changes after API design cause rework; the template is not yet frozen.
 - Offline analytics currently needs a manual click in ChemDiary to retrieve data, which complicates Phase 2 automation.
 - Scope will grow quickly beyond Phase 1; the team said it will "get complicated soon enough".
@@ -125,7 +134,7 @@ Start spikes 1 and 2 in parallel, run spike 4 as a conversation with Biosero mea
 
 **Open questions**
 
-- Does GBG receive the experiment ID in the reply to the create call, or via a later callback?
+- What does closing an experiment mean in ChemDiary, and can it be done through the API (spike 8)?
 - Who is the named lab head for automatic registration and publishing?
 - What call volume and latency are expected per experiment?
 - Which hosting and deployment pattern will the middleware use?
